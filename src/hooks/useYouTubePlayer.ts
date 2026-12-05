@@ -13,8 +13,6 @@ interface YTPlayerInstance {
   getDuration: () => number
   getPlayerState: () => number
   getVideoData: () => { video_id?: string; title?: string; author?: string }
-  setShuffle: (shuffle: boolean) => void
-  setLoop: (loop: boolean) => void
   destroy: () => void
 }
 
@@ -56,7 +54,6 @@ export interface NativeVideoMeta {
 }
 
 interface UseYouTubePlayerOptions {
-  initialVideoId: string
   onEnded: () => void
   onNext: () => void
   onPrev: () => void
@@ -88,14 +85,10 @@ function loadYouTubeIframeApi(): Promise<YTNamespace> {
   return apiPromise
 }
 
-export function useYouTubePlayer({
-  initialVideoId,
-  onEnded,
-  onNext,
-  onPrev,
-}: UseYouTubePlayerOptions) {
+export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOptions) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const playerRef = useRef<YTPlayerInstance | null>(null)
+  const pendingActionRef = useRef<((player: YTPlayerInstance) => void) | null>(null)
   const onEndedRef = useRef(onEnded)
   const onNextRef = useRef(onNext)
   const onPrevRef = useRef(onPrev)
@@ -135,7 +128,6 @@ export function useYouTubePlayer({
       playerRef.current = new YT.Player(containerRef.current, {
         width: '100%',
         height: '100%',
-        videoId: initialVideoId,
         playerVars: {
           playsinline: 1,
           rel: 0,
@@ -147,7 +139,11 @@ export function useYouTubePlayer({
           onReady: (event) => {
             if (!mounted) return
             setIsReady(true)
-            syncMetaFromPlayer(event.target)
+            if (pendingActionRef.current) {
+              const fn = pendingActionRef.current
+              pendingActionRef.current = null
+              fn(event.target)
+            }
           },
           onStateChange: (event) => {
             if (!mounted) return
@@ -174,9 +170,8 @@ export function useYouTubePlayer({
       playerRef.current?.destroy()
       playerRef.current = null
     }
-  }, [initialVideoId, syncMetaFromPlayer])
+  }, [syncMetaFromPlayer])
 
-  // Poll progress while playing
   useEffect(() => {
     if (!isPlaying) return
     const timer = window.setInterval(() => {
@@ -194,29 +189,37 @@ export function useYouTubePlayer({
     return () => window.clearInterval(timer)
   }, [isPlaying, syncMetaFromPlayer])
 
-  const loadVideo = useCallback((videoId: string) => {
-    setCurrentTime(0)
-    setDuration(0)
-    playerRef.current?.loadVideoById(videoId)
-  }, [])
+  const runWhenReady = useCallback((fn: (player: YTPlayerInstance) => void) => {
+    if (playerRef.current && isReady) {
+      fn(playerRef.current)
+    } else {
+      pendingActionRef.current = fn
+    }
+  }, [isReady])
 
-  const loadNativePlaylist = useCallback((playlistId: string) => {
-    setCurrentTime(0)
-    setDuration(0)
-    playerRef.current?.loadPlaylist({
-      list: playlistId,
-      listType: 'playlist',
-      index: 0,
-    })
-  }, [])
+  const loadVideo = useCallback(
+    (videoId: string) => {
+      setCurrentTime(0)
+      setDuration(0)
+      runWhenReady((p) => p.loadVideoById(videoId))
+    },
+    [runWhenReady],
+  )
 
-  const play = useCallback(() => {
-    playerRef.current?.playVideo()
-  }, [])
-
-  const pause = useCallback(() => {
-    playerRef.current?.pauseVideo()
-  }, [])
+  const loadNativePlaylist = useCallback(
+    (playlistId: string) => {
+      setCurrentTime(0)
+      setDuration(0)
+      runWhenReady((p) =>
+        p.loadPlaylist({
+          list: playlistId,
+          listType: 'playlist',
+          index: 0,
+        }),
+      )
+    },
+    [runWhenReady],
+  )
 
   const togglePlay = useCallback(() => {
     if (isPlaying) {
@@ -239,18 +242,15 @@ export function useYouTubePlayer({
     playerRef.current?.previousVideo()
   }, [])
 
-  // Wire Web Media Session API for Android notification & lock screen controls
   const updateMediaSession = useCallback(
-    (meta: { title: string; artist: string; thumbnail: string }) => {
-      if (!('mediaSession' in navigator)) return
+    (meta: { title: string; artist: string; thumbnail: string } | null) => {
+      if (!('mediaSession' in navigator) || !meta) return
       try {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: meta.title,
           artist: meta.artist,
-          album: 'GrooveBox Retro Player',
-          artwork: [
-            { src: meta.thumbnail, sizes: '480x360', type: 'image/jpeg' },
-          ],
+          album: 'Meloop',
+          artwork: [{ src: meta.thumbnail, sizes: '480x360', type: 'image/jpeg' }],
         })
         navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused'
         navigator.mediaSession.setActionHandler('play', () => playerRef.current?.playVideo())
@@ -258,7 +258,7 @@ export function useYouTubePlayer({
         navigator.mediaSession.setActionHandler('nexttrack', () => onNextRef.current())
         navigator.mediaSession.setActionHandler('previoustrack', () => onPrevRef.current())
       } catch {
-        // some browsers restrict specific handlers
+        // ignore unsupported handlers
       }
     },
     [isPlaying],
@@ -273,8 +273,6 @@ export function useYouTubePlayer({
     nativeMeta,
     loadVideo,
     loadNativePlaylist,
-    play,
-    pause,
     togglePlay,
     seekTo,
     nextNative,

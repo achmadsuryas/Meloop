@@ -6,6 +6,7 @@ import {
   KeyRound,
   Link2,
   ListMusic,
+  Music2,
   Pause,
   Play,
   Repeat,
@@ -18,14 +19,13 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { DEMO_PLAYLISTS } from './data/demoPlaylists'
 import { useYouTubePlayer } from './hooks/useYouTubePlayer'
 import type { ActiveTab, PlaylistCollection, Track } from './types/music'
 import { fetchPlaylistFromApi, formatTime, getThumbnailUrl, parseYouTubeUrl } from './utils/youtube'
 
-const STORAGE_API_KEY = 'groovebox_yt_api_key'
-const STORAGE_PLAYLISTS = 'groovebox_saved_playlists'
-const STORAGE_FAVORITES = 'groovebox_favorites'
+const STORAGE_API_KEY = 'meloop_yt_api_key'
+const STORAGE_PLAYLISTS = 'meloop_saved_playlists'
+const STORAGE_FAVORITES = 'meloop_favorites'
 
 function loadStoredJson<T>(key: string, fallback: T): T {
   try {
@@ -40,7 +40,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('beranda')
   const [apiKey, setApiKey] = useState<string>(() => localStorage.getItem(STORAGE_API_KEY) || '')
   const [savedPlaylists, setSavedPlaylists] = useState<PlaylistCollection[]>(() =>
-    loadStoredJson<PlaylistCollection[]>(STORAGE_PLAYLISTS, DEMO_PLAYLISTS),
+    loadStoredJson<PlaylistCollection[]>(STORAGE_PLAYLISTS, []),
   )
   const [favorites, setFavorites] = useState<string[]>(() =>
     loadStoredJson<string[]>(STORAGE_FAVORITES, []),
@@ -52,9 +52,8 @@ export function App() {
   const [isLoadingPlaylist, setIsLoadingPlaylist] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
-  // Active playback state
-  const [activePlaylistId, setActivePlaylistId] = useState<string>(
-    () => savedPlaylists[0]?.id || DEMO_PLAYLISTS[0].id,
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(
+    () => savedPlaylists[0]?.id ?? null,
   )
   const [currentTrackIndex, setCurrentTrackIndex] = useState<number>(0)
   const [nativePlaylistMode, setNativePlaylistMode] = useState<boolean>(false)
@@ -77,19 +76,20 @@ export function App() {
   }, [favorites])
 
   const activePlaylist = useMemo(
-    () => savedPlaylists.find((p) => p.id === activePlaylistId) || savedPlaylists[0] || DEMO_PLAYLISTS[0],
+    () => savedPlaylists.find((p) => p.id === activePlaylistId) ?? savedPlaylists[0] ?? null,
     [savedPlaylists, activePlaylistId],
   )
 
-  const currentTrack: Track | undefined = activePlaylist.tracks[currentTrackIndex] || activePlaylist.tracks[0]
+  const currentTrack: Track | null = activePlaylist
+    ? activePlaylist.tracks[currentTrackIndex] ?? activePlaylist.tracks[0] ?? null
+    : null
 
-  const initialVideoId = useMemo(() => DEMO_PLAYLISTS[0].tracks[0].videoId, [])
+  const hasConnectedMedia = Boolean(activePlaylist)
 
   const handleNextRef = { current: () => {} }
   const handlePrevRef = { current: () => {} }
 
   const player = useYouTubePlayer({
-    initialVideoId,
     onEnded: () => {
       if (nativePlaylistMode) return
       if (isRepeat && currentTrack) {
@@ -119,32 +119,32 @@ export function App() {
       player.nextNative()
       return
     }
+    if (!activePlaylist || activePlaylist.tracks.length === 0) return
     const list = activePlaylist.tracks
-    if (list.length === 0) return
     const nextIdx = isShuffle
       ? Math.floor(Math.random() * list.length)
       : (currentTrackIndex + 1) % list.length
     setCurrentTrackIndex(nextIdx)
     player.loadVideo(list[nextIdx].videoId)
-  }, [activePlaylist.tracks, currentTrackIndex, isShuffle, nativePlaylistMode, player])
+  }, [activePlaylist, currentTrackIndex, isShuffle, nativePlaylistMode, player])
 
   const handlePrev = useCallback(() => {
     if (nativePlaylistMode) {
       player.prevNative()
       return
     }
+    if (!activePlaylist || activePlaylist.tracks.length === 0) return
     const list = activePlaylist.tracks
-    if (list.length === 0) return
     const prevIdx = (currentTrackIndex - 1 + list.length) % list.length
     setCurrentTrackIndex(prevIdx)
     player.loadVideo(list[prevIdx].videoId)
-  }, [activePlaylist.tracks, currentTrackIndex, nativePlaylistMode, player])
+  }, [activePlaylist, currentTrackIndex, nativePlaylistMode, player])
 
   handleNextRef.current = handleNext
   handlePrevRef.current = handlePrev
 
-  // Displayed track metadata (prefers live IFrame metadata when in native playlist mode)
   const displayedMeta = useMemo(() => {
+    if (!hasConnectedMedia) return null
     if (nativePlaylistMode && player.nativeMeta) {
       return player.nativeMeta
     }
@@ -156,19 +156,21 @@ export function App() {
         thumbnail: currentTrack.thumbnail,
       }
     }
-    return {
-      videoId: initialVideoId,
-      title: 'Pilih lagu untuk mulai',
-      artist: 'GrooveBox Retro',
-      thumbnail: getThumbnailUrl(initialVideoId),
+    if (activePlaylist) {
+      return {
+        videoId: '',
+        title: activePlaylist.title,
+        artist: activePlaylist.subtitle,
+        thumbnail: activePlaylist.cover,
+      }
     }
-  }, [currentTrack, initialVideoId, nativePlaylistMode, player.nativeMeta])
+    return null
+  }, [activePlaylist, currentTrack, hasConnectedMedia, nativePlaylistMode, player.nativeMeta])
 
   useEffect(() => {
     player.updateMediaSession(displayedMeta)
   }, [displayedMeta, player])
 
-  // Connect YT Music Playlist or Single Video Link
   const handleConnectPlaylist = async (e: React.FormEvent) => {
     e.preventDefault()
     const parsed = parseYouTubeUrl(playlistUrlInput)
@@ -178,7 +180,6 @@ export function App() {
       return
     }
 
-    // Single video link
     if (!parsed.playlistId && parsed.videoId) {
       const singleTrack: Track = {
         id: `single-${parsed.videoId}-${Date.now()}`,
@@ -190,7 +191,7 @@ export function App() {
       const newPl: PlaylistCollection = {
         id: `yt-single-${Date.now()}`,
         title: 'Lagu Cepat YT',
-        subtitle: '1 Lagu',
+        subtitle: '1 Lagu • YT Music',
         category: 'YT Music',
         cover: singleTrack.thumbnail,
         tracks: [singleTrack],
@@ -199,13 +200,12 @@ export function App() {
       setPlaylistUrlInput('')
       playTrackAt(newPl, 0)
       setActiveTab('player')
-      showToast('Lagu YouTube Music dimuat!')
+      showToast('Lagu YouTube Music tersambung!')
       return
     }
 
     const ytPlaylistId = parsed.playlistId!
 
-    // If user has API Key -> fetch full playlist metadata
     if (apiKey.trim()) {
       setIsLoadingPlaylist(true)
       try {
@@ -233,13 +233,12 @@ export function App() {
       return
     }
 
-    // Without API Key -> play directly via YouTube IFrame Native Playlist!
     const nativePl: PlaylistCollection = {
       id: `yt-native-${ytPlaylistId}`,
-      title: `YT Music Playlist`,
+      title: 'Playlist YT Music',
       subtitle: `Mode Langsung • ${ytPlaylistId.slice(0, 10)}...`,
       category: 'YT Music',
-      cover: getThumbnailUrl(parsed.videoId || initialVideoId),
+      cover: parsed.videoId ? getThumbnailUrl(parsed.videoId) : '/retro-icon.svg',
       youtubePlaylistId: ytPlaylistId,
       tracks: [],
     }
@@ -249,10 +248,11 @@ export function App() {
     setPlaylistUrlInput('')
     player.loadNativePlaylist(ytPlaylistId)
     setActiveTab('player')
-    showToast('Playlist YT Music langsung diputar! Tambah API Key di Pengaturan untuk lihat daftar lengkap.')
+    showToast('Playlist YT Music tersambung & langsung diputar!')
   }
 
   const toggleFavorite = (videoId: string) => {
+    if (!videoId) return
     setFavorites((prev) =>
       prev.includes(videoId) ? prev.filter((id) => id !== videoId) : [...prev, videoId],
     )
@@ -265,11 +265,15 @@ export function App() {
   }
 
   const handleDeletePlaylist = (id: string) => {
-    if (savedPlaylists.length <= 1) {
-      showToast('Minimal harus ada 1 playlist tersimpan.')
-      return
-    }
-    setSavedPlaylists((prev) => prev.filter((p) => p.id !== id))
+    setSavedPlaylists((prev) => {
+      const next = prev.filter((p) => p.id !== id)
+      if (activePlaylistId === id) {
+        setActivePlaylistId(next[0]?.id ?? null)
+        setCurrentTrackIndex(0)
+        setNativePlaylistMode(false)
+      }
+      return next
+    })
     showToast('Playlist dihapus.')
   }
 
@@ -277,9 +281,6 @@ export function App() {
     return savedPlaylists.filter((pl) => {
       if (selectedCategory === 'Favorit') {
         return pl.tracks.some((t) => favorites.includes(t.videoId))
-      }
-      if (selectedCategory !== 'Semua' && pl.category !== selectedCategory) {
-        return false
       }
       if (!searchQuery.trim()) return true
       const q = searchQuery.toLowerCase()
@@ -293,6 +294,7 @@ export function App() {
   }, [savedPlaylists, selectedCategory, searchQuery, favorites])
 
   const displayedTracks = useMemo(() => {
+    if (!activePlaylist) return []
     const base =
       selectedCategory === 'Favorit'
         ? savedPlaylists.flatMap((p) => p.tracks).filter((t) => favorites.includes(t.videoId))
@@ -303,7 +305,7 @@ export function App() {
     return base.filter(
       (t) => t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q),
     )
-  }, [activePlaylist.tracks, favorites, savedPlaylists, searchQuery, selectedCategory])
+  }, [activePlaylist, favorites, savedPlaylists, searchQuery, selectedCategory])
 
   return (
     <div className="app-shell">
@@ -318,16 +320,16 @@ export function App() {
 
       {/* Main Scrollable Content */}
       <main className="app-content">
-        {/* Persistent YouTube IFrame Mount: stays mounted across tabs so music never stops */}
+        {/* Persistent YouTube IFrame Mount: visible only when on Player tab AND a playlist is connected */}
         <div
           className={
-            activeTab === 'player'
+            activeTab === 'player' && hasConnectedMedia
               ? 'yt-persistent-slot yt-frame-card'
               : 'yt-persistent-slot hidden-slot'
           }
-          style={activeTab === 'player' ? { marginBottom: 16 } : undefined}
+          style={activeTab === 'player' && hasConnectedMedia ? { marginBottom: 16 } : undefined}
         >
-          <div ref={containerRefFallback(player.containerRef)} className="yt-mount-host" />
+          <div ref={player.containerRef} className="yt-mount-host" />
         </div>
 
         {activeTab === 'beranda' && (
@@ -339,7 +341,7 @@ export function App() {
                 <input
                   type="search"
                   enterKeyHint="search"
-                  placeholder="Cari di GrooveBox"
+                  placeholder="Cari di Meloop"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
@@ -347,7 +349,7 @@ export function App() {
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Buka Pengaturan API"
+                aria-label="Pengaturan API"
                 onClick={() => setActiveTab('pengaturan')}
               >
                 <KeyRound size={20} />
@@ -355,7 +357,7 @@ export function App() {
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Buka Player"
+                aria-label="Player"
                 onClick={() => setActiveTab('player')}
               >
                 <Disc3 size={20} />
@@ -367,42 +369,48 @@ export function App() {
               <button
                 type="button"
                 className="source-badge"
-                onClick={() => setActiveTab('player')}
+                onClick={() => setActiveTab(hasConnectedMedia ? 'player' : 'beranda')}
               >
                 <ListMusic size={17} />
-                <span>{activePlaylist.title}</span>
+                <span>{activePlaylist ? activePlaylist.title : 'Meloop'}</span>
               </button>
               <span className={`status-pill ${player.isPlaying ? 'live' : ''}`}>
-                {player.isPlaying ? '● Memutar' : apiKey ? 'API Aktif' : 'Mode Langsung'}
+                {!hasConnectedMedia
+                  ? 'Belum tersambung'
+                  : player.isPlaying
+                    ? '● Memutar'
+                    : 'Tersambung'}
               </span>
             </div>
 
-            {/* Now Playing Mini Card (matches "Tiket aktif" card) */}
-            <div className="now-playing-card">
-              <img
-                src={displayedMeta.thumbnail}
-                alt={displayedMeta.title}
-                className="now-playing-thumb"
-                onClick={() => setActiveTab('player')}
-              />
-              <div className="now-playing-meta" onClick={() => setActiveTab('player')}>
-                <p className="now-playing-eyebrow">
-                  {player.isPlaying ? 'Sedang diputar' : 'Siap diputar'}
-                </p>
-                <p className="now-playing-title">{displayedMeta.title}</p>
-                <p className="now-playing-sub">
-                  {displayedMeta.artist} • {formatTime(player.currentTime)}
-                </p>
+            {/* Now Playing Mini Card — only shown when a playlist is connected */}
+            {hasConnectedMedia && displayedMeta && (
+              <div className="now-playing-card">
+                <img
+                  src={displayedMeta.thumbnail}
+                  alt={displayedMeta.title}
+                  className="now-playing-thumb"
+                  onClick={() => setActiveTab('player')}
+                />
+                <div className="now-playing-meta" onClick={() => setActiveTab('player')}>
+                  <p className="now-playing-eyebrow">
+                    {player.isPlaying ? 'Sedang diputar' : 'Siap diputar'}
+                  </p>
+                  <p className="now-playing-title">{displayedMeta.title}</p>
+                  <p className="now-playing-sub">
+                    {displayedMeta.artist} • {formatTime(player.currentTime)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="retro-circle-btn"
+                  aria-label={player.isPlaying ? 'Jeda' : 'Putar'}
+                  onClick={player.togglePlay}
+                >
+                  {player.isPlaying ? <Pause size={20} fill="#3b2114" /> : <Play size={20} fill="#3b2114" />}
+                </button>
               </div>
-              <button
-                type="button"
-                className="retro-circle-btn"
-                aria-label={player.isPlaying ? 'Jeda' : 'Putar'}
-                onClick={player.togglePlay}
-              >
-                {player.isPlaying ? <Pause size={20} fill="#3b2114" /> : <Play size={20} fill="#3b2114" />}
-              </button>
-            </div>
+            )}
 
             {/* Retro Mahogany Hero Card with Concentric 70s Arcs */}
             <section className="hero-card">
@@ -411,10 +419,10 @@ export function App() {
                 <circle cx="130" cy="30" r="73" fill="none" stroke="#DF5F23" strokeWidth="18" />
                 <circle cx="130" cy="30" r="51" fill="none" stroke="#EFA623" strokeWidth="18" />
               </svg>
-              <p className="hero-eyebrow">Sambungkan YT Music</p>
-              <h2 className="hero-title">Putar playlist favorit, gaya retro 70-an</h2>
+              <p className="hero-eyebrow">Meloop × YT Music</p>
+              <h2 className="hero-title">Sambungkan playlist YT Music kamu</h2>
               <p className="hero-desc">
-                Tempel link playlist YouTube Music kamu. Langsung putar sekarang tanpa perlu setup rumit!
+                Tempel link playlist YouTube Music di bawah ini untuk langsung memutar dengan nuansa retro.
               </p>
               <form className="hero-input-row" onSubmit={handleConnectPlaylist}>
                 <input
@@ -434,236 +442,296 @@ export function App() {
               </form>
             </section>
 
-            {/* Playlist Carousel Section */}
-            <div className="section-header">
-              <h2 className="section-title">Sedang diputar & Koleksi</h2>
-              <button
-                type="button"
-                className="section-link"
-                onClick={() => setSelectedCategory('Semua')}
-              >
-                Semua &gt;
-              </button>
-            </div>
-
-            {/* Retro Filter Chips */}
-            <div className="chip-row">
-              {['Semua', 'YT Music', 'Santai', 'Retro Mix', 'Favorit'].map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`chip ${selectedCategory === cat ? 'active' : ''}`}
-                  onClick={() => setSelectedCategory(cat)}
-                >
-                  {cat === 'Favorit' && <Heart size={13} />}
-                  <span>{cat}</span>
-                </button>
-              ))}
-            </div>
-
-            {/* Horizontal Playlist Poster Cards */}
-            <div className="playlist-carousel">
-              {filteredPlaylists.map((pl) => (
-                <button
-                  key={pl.id}
-                  type="button"
-                  className="playlist-poster"
-                  onClick={() => {
-                    setActivePlaylistId(pl.id)
-                    if (pl.tracks.length > 0) {
-                      playTrackAt(pl, 0)
-                    } else if (pl.youtubePlaylistId) {
-                      setNativePlaylistMode(true)
-                      player.loadNativePlaylist(pl.youtubePlaylistId)
-                      setActiveTab('player')
-                    }
+            {/* Clean Empty State when no playlist connected yet */}
+            {!hasConnectedMedia ? (
+              <div className="settings-card" style={{ textAlign: 'center', padding: '28px 20px' }}>
+                <div
+                  style={{
+                    width: 56,
+                    height: 56,
+                    borderRadius: '50%',
+                    background: '#f6e6c2',
+                    border: '1.5px solid #3b2114',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginBottom: 12,
                   }}
                 >
-                  <div className="playlist-cover-wrap">
-                    <img src={pl.cover} alt={pl.title} loading="lazy" />
-                    <span className="playlist-cover-badge">
-                      {pl.tracks.length > 0 ? `${pl.tracks.length} Lagu` : 'YT Playlist'}
-                    </span>
-                  </div>
-                  <p className="playlist-poster-title">{pl.title}</p>
-                  <p className="playlist-poster-sub">{pl.subtitle}</p>
-                </button>
-              ))}
-            </div>
-
-            {/* Track List */}
-            <div className="section-header">
-              <h2 className="section-title">
-                {selectedCategory === 'Favorit' ? 'Lagu Favorit' : 'Daftar Lagu'}
-              </h2>
-              <span style={{ fontSize: 12, fontWeight: 700, color: '#7a563e' }}>
-                {displayedTracks.length} track
-              </span>
-            </div>
-
-            {displayedTracks.length === 0 ? (
-              <div className="settings-card">
+                  <Music2 size={26} color="#6e3820" />
+                </div>
+                <h3 style={{ margin: '0 0 6px', fontSize: 18 }}>Belum ada playlist tersambung</h3>
                 <p style={{ margin: 0 }}>
-                  {nativePlaylistMode
-                    ? 'Playlist sedang diputar langsung lewat YouTube Player. Buka tab Player untuk kontrol Next/Prev, atau masukkan YouTube API Key di Pengaturan untuk melihat seluruh daftar lagu di sini.'
-                    : 'Belum ada lagu di kategori ini. Coba tempel link playlist YT Music di atas!'}
+                  Salin link playlist dari aplikasi YouTube Music (pastikan status <strong>Public</strong> atau{' '}
+                  <strong>Unlisted</strong>), lalu tempel di kotak atas.
                 </p>
               </div>
             ) : (
-              <div className="track-list">
-                {displayedTracks.map((track, idx) => {
-                  const isCurrent = displayedMeta.videoId === track.videoId
-                  const isFav = favorites.includes(track.videoId)
-                  return (
-                    <div key={track.id} className={`track-row ${isCurrent ? 'active' : ''}`}>
-                      <button
-                        type="button"
-                        className="track-main-btn"
-                        onClick={() => {
-                          if (selectedCategory === 'Favorit') {
-                            setNativePlaylistMode(false)
-                            player.loadVideo(track.videoId)
-                          } else {
-                            playTrackAt(activePlaylist, idx)
-                          }
-                        }}
-                      >
-                        <img src={track.thumbnail} alt={track.title} className="track-thumb" loading="lazy" />
-                        <div className="track-info">
-                          <p className="track-title">{track.title}</p>
-                          <p className="track-artist">{track.artist}</p>
+              <>
+                <div className="section-header">
+                  <h2 className="section-title">Koleksi Playlist</h2>
+                  <button
+                    type="button"
+                    className="section-link"
+                    onClick={() => setSelectedCategory('Semua')}
+                  >
+                    Semua &gt;
+                  </button>
+                </div>
+
+                <div className="chip-row">
+                  {['Semua', 'Favorit'].map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`chip ${selectedCategory === cat ? 'active' : ''}`}
+                      onClick={() => setSelectedCategory(cat)}
+                    >
+                      {cat === 'Favorit' && <Heart size={13} />}
+                      <span>{cat}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="playlist-carousel">
+                  {filteredPlaylists.map((pl) => (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      className="playlist-poster"
+                      onClick={() => {
+                        setActivePlaylistId(pl.id)
+                        if (pl.tracks.length > 0) {
+                          playTrackAt(pl, 0)
+                        } else if (pl.youtubePlaylistId) {
+                          setNativePlaylistMode(true)
+                          player.loadNativePlaylist(pl.youtubePlaylistId)
+                          setActiveTab('player')
+                        }
+                      }}
+                    >
+                      <div className="playlist-cover-wrap">
+                        <img src={pl.cover} alt={pl.title} loading="lazy" />
+                        <span className="playlist-cover-badge">
+                          {pl.tracks.length > 0 ? `${pl.tracks.length} Lagu` : 'YT Playlist'}
+                        </span>
+                      </div>
+                      <p className="playlist-poster-title">{pl.title}</p>
+                      <p className="playlist-poster-sub">{pl.subtitle}</p>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="section-header">
+                  <h2 className="section-title">
+                    {selectedCategory === 'Favorit' ? 'Lagu Favorit' : 'Daftar Lagu'}
+                  </h2>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#7a563e' }}>
+                    {displayedTracks.length} track
+                  </span>
+                </div>
+
+                {displayedTracks.length === 0 ? (
+                  <div className="settings-card">
+                    <p style={{ margin: 0 }}>
+                      {nativePlaylistMode
+                        ? 'Playlist sedang diputar langsung lewat YouTube Player. Buka tab Player untuk kontrol Next/Prev, atau tambahkan YouTube API Key di Pengaturan untuk menampilkan seluruh daftar judul lagu di sini.'
+                        : 'Belum ada lagu di daftar ini.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="track-list">
+                    {displayedTracks.map((track, idx) => {
+                      const isCurrent = displayedMeta?.videoId === track.videoId
+                      const isFav = favorites.includes(track.videoId)
+                      return (
+                        <div key={track.id} className={`track-row ${isCurrent ? 'active' : ''}`}>
+                          <button
+                            type="button"
+                            className="track-main-btn"
+                            onClick={() => {
+                              if (selectedCategory === 'Favorit') {
+                                setNativePlaylistMode(false)
+                                player.loadVideo(track.videoId)
+                              } else if (activePlaylist) {
+                                playTrackAt(activePlaylist, idx)
+                              }
+                            }}
+                          >
+                            <img src={track.thumbnail} alt={track.title} className="track-thumb" loading="lazy" />
+                            <div className="track-info">
+                              <p className="track-title">{track.title}</p>
+                              <p className="track-artist">{track.artist}</p>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label="Simpan ke favorit"
+                            onClick={() => toggleFavorite(track.videoId)}
+                          >
+                            <Heart
+                              size={18}
+                              color={isFav ? '#b8381c' : '#7a563e'}
+                              fill={isFav ? '#b8381c' : 'none'}
+                            />
+                          </button>
                         </div>
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label="Simpan ke favorit"
-                        onClick={() => toggleFavorite(track.videoId)}
-                      >
-                        <Heart
-                          size={18}
-                          color={isFav ? '#b8381c' : '#7a563e'}
-                          fill={isFav ? '#b8381c' : 'none'}
-                        />
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
 
         {activeTab === 'player' && (
           <div className="player-stage">
-            <div className="player-controls-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                <div style={{ minWidth: 0 }}>
-                  <p className="now-playing-eyebrow" style={{ marginBottom: 4 }}>
-                    <Sparkles size={13} />
-                    {nativePlaylistMode ? 'YouTube Music Native Playlist' : activePlaylist.title}
-                  </p>
-                  <h1 className="player-track-title">{displayedMeta.title}</h1>
-                  <p className="player-track-artist">{displayedMeta.artist}</p>
+            {!hasConnectedMedia || !displayedMeta ? (
+              <div className="settings-card" style={{ textAlign: 'center', padding: '36px 20px' }}>
+                <div
+                  style={{
+                    width: 64,
+                    height: 64,
+                    borderRadius: '50%',
+                    background: '#f6e6c2',
+                    border: '1.5px solid #3b2114',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginBottom: 14,
+                  }}
+                >
+                  <Disc3 size={30} color="#6e3820" />
                 </div>
+                <h2 style={{ margin: '0 0 6px', fontSize: 20 }}>Player masih kosong</h2>
+                <p style={{ margin: '0 0 18px' }}>
+                  Sambungkan link playlist YouTube Music di Beranda untuk mulai memutar lagu di Meloop.
+                </p>
                 <button
                   type="button"
-                  className="icon-btn"
-                  aria-label="Favorit"
-                  onClick={() => toggleFavorite(displayedMeta.videoId)}
+                  className="retro-btn"
+                  onClick={() => setActiveTab('beranda')}
                 >
-                  <Heart
-                    size={22}
-                    color={favorites.includes(displayedMeta.videoId) ? '#b8381c' : '#3b2114'}
-                    fill={favorites.includes(displayedMeta.videoId) ? '#b8381c' : 'none'}
-                  />
+                  <Link2 size={16} />
+                  Sambungkan Playlist
                 </button>
               </div>
-
-              <input
-                type="range"
-                className="retro-slider"
-                min={0}
-                max={Math.max(1, Math.floor(player.duration))}
-                value={Math.min(Math.floor(player.currentTime), Math.max(1, Math.floor(player.duration)))}
-                onChange={(e) => player.seekTo(Number(e.target.value))}
-                aria-label="Posisi lagu"
-              />
-              <div className="time-row">
-                <span>{formatTime(player.currentTime)}</span>
-                <span>{formatTime(player.duration)}</span>
-              </div>
-
-              <div className="transport-row">
-                <button
-                  type="button"
-                  className={`transport-btn ${isShuffle ? 'active' : ''}`}
-                  aria-label="Acak"
-                  onClick={() => setIsShuffle((v) => !v)}
-                >
-                  <Shuffle size={18} />
-                </button>
-                <button
-                  type="button"
-                  className="transport-btn"
-                  aria-label="Lagu sebelumnya"
-                  onClick={handlePrev}
-                >
-                  <SkipBack size={20} />
-                </button>
-                <button
-                  type="button"
-                  className="play-main-btn"
-                  aria-label={player.isPlaying ? 'Jeda' : 'Putar'}
-                  onClick={player.togglePlay}
-                >
-                  {player.isPlaying ? <Pause size={26} fill="#3b2114" /> : <Play size={26} fill="#3b2114" />}
-                </button>
-                <button
-                  type="button"
-                  className="transport-btn"
-                  aria-label="Lagu berikutnya"
-                  onClick={handleNext}
-                >
-                  <SkipForward size={20} />
-                </button>
-                <button
-                  type="button"
-                  className={`transport-btn ${isRepeat ? 'active' : ''}`}
-                  aria-label="Ulangi lagu"
-                  onClick={() => setIsRepeat((v) => !v)}
-                >
-                  <Repeat size={18} />
-                </button>
-              </div>
-            </div>
-
-            {activePlaylist.tracks.length > 0 && (
-              <div>
-                <div className="section-header">
-                  <h2 className="section-title">Antrean Berikutnya</h2>
-                </div>
-                <div className="track-list">
-                  {activePlaylist.tracks.map((track, idx) => (
-                    <div
-                      key={track.id}
-                      className={`track-row ${displayedMeta.videoId === track.videoId ? 'active' : ''}`}
-                    >
+            ) : (
+              <>
+                <div className="player-controls-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <p className="now-playing-eyebrow" style={{ marginBottom: 4 }}>
+                        <Sparkles size={13} />
+                        {nativePlaylistMode ? 'YT Music Mode Langsung' : activePlaylist?.title}
+                      </p>
+                      <h1 className="player-track-title">{displayedMeta.title}</h1>
+                      <p className="player-track-artist">{displayedMeta.artist}</p>
+                    </div>
+                    {displayedMeta.videoId && (
                       <button
                         type="button"
-                        className="track-main-btn"
-                        onClick={() => playTrackAt(activePlaylist, idx)}
+                        className="icon-btn"
+                        aria-label="Favorit"
+                        onClick={() => toggleFavorite(displayedMeta.videoId)}
                       >
-                        <img src={track.thumbnail} alt={track.title} className="track-thumb" />
-                        <div className="track-info">
-                          <p className="track-title">{track.title}</p>
-                          <p className="track-artist">{track.artist}</p>
-                        </div>
+                        <Heart
+                          size={22}
+                          color={favorites.includes(displayedMeta.videoId) ? '#b8381c' : '#3b2114'}
+                          fill={favorites.includes(displayedMeta.videoId) ? '#b8381c' : 'none'}
+                        />
                       </button>
-                    </div>
-                  ))}
+                    )}
+                  </div>
+
+                  <input
+                    type="range"
+                    className="retro-slider"
+                    min={0}
+                    max={Math.max(1, Math.floor(player.duration))}
+                    value={Math.min(Math.floor(player.currentTime), Math.max(1, Math.floor(player.duration)))}
+                    onChange={(e) => player.seekTo(Number(e.target.value))}
+                    aria-label="Posisi lagu"
+                  />
+                  <div className="time-row">
+                    <span>{formatTime(player.currentTime)}</span>
+                    <span>{formatTime(player.duration)}</span>
+                  </div>
+
+                  <div className="transport-row">
+                    <button
+                      type="button"
+                      className={`transport-btn ${isShuffle ? 'active' : ''}`}
+                      aria-label="Acak"
+                      onClick={() => setIsShuffle((v) => !v)}
+                    >
+                      <Shuffle size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      className="transport-btn"
+                      aria-label="Lagu sebelumnya"
+                      onClick={handlePrev}
+                    >
+                      <SkipBack size={20} />
+                    </button>
+                    <button
+                      type="button"
+                      className="play-main-btn"
+                      aria-label={player.isPlaying ? 'Jeda' : 'Putar'}
+                      onClick={player.togglePlay}
+                    >
+                      {player.isPlaying ? <Pause size={26} fill="#3b2114" /> : <Play size={26} fill="#3b2114" />}
+                    </button>
+                    <button
+                      type="button"
+                      className="transport-btn"
+                      aria-label="Lagu berikutnya"
+                      onClick={handleNext}
+                    >
+                      <SkipForward size={20} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`transport-btn ${isRepeat ? 'active' : ''}`}
+                      aria-label="Ulangi lagu"
+                      onClick={() => setIsRepeat((v) => !v)}
+                    >
+                      <Repeat size={18} />
+                    </button>
+                  </div>
                 </div>
-              </div>
+
+                {activePlaylist && activePlaylist.tracks.length > 0 && (
+                  <div>
+                    <div className="section-header">
+                      <h2 className="section-title">Antrean Berikutnya</h2>
+                    </div>
+                    <div className="track-list">
+                      {activePlaylist.tracks.map((track, idx) => (
+                        <div
+                          key={track.id}
+                          className={`track-row ${displayedMeta.videoId === track.videoId ? 'active' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            className="track-main-btn"
+                            onClick={() => playTrackAt(activePlaylist, idx)}
+                          >
+                            <img src={track.thumbnail} alt={track.title} className="track-thumb" />
+                            <div className="track-info">
+                              <p className="track-title">{track.title}</p>
+                              <p className="track-artist">{track.artist}</p>
+                            </div>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -671,7 +739,7 @@ export function App() {
         {activeTab === 'pengaturan' && (
           <div>
             <div className="section-header">
-              <h2 className="section-title">Pengaturan & Android PWA</h2>
+              <h2 className="section-title">Pengaturan Meloop</h2>
               <SlidersHorizontal size={18} />
             </div>
 
@@ -711,17 +779,14 @@ export function App() {
             </div>
 
             <div className="settings-card">
-              <h3>Tips Akun YT Premium + Layar Mati di Android</h3>
+              <h3>Tips Akun YT Premium + Android PWA</h3>
               <ol>
                 <li>
-                  Deploy aplikasi ini (misal ke Vercel / Netlify) atau buka lewat IP Wi-Fi lokal.
+                  Buka link Vercel <strong>Meloop</strong> di <strong>Chrome Android</strong> atau{' '}
+                  <strong>Firefox Android</strong> yang sudah login akun Gmail <strong>YouTube Premium</strong>.
                 </li>
                 <li>
-                  Buka di <strong>Chrome Android</strong> atau <strong>Firefox Android</strong> yang sudah
-                  login akun Gmail <strong>YouTube Premium</strong> kamu agar pemutar bebas iklan.
-                </li>
-                <li>
-                  Ketuk menu browser → <strong>Add to Home Screen / Install App</strong> agar tampil
+                  Ketuk menu browser → <strong>Install App / Add to Home Screen</strong> agar tampil
                   fullscreen seperti aplikasi Android native.
                 </li>
                 <li>
@@ -733,27 +798,31 @@ export function App() {
 
             <div className="settings-card">
               <h3>Playlist Tersimpan ({savedPlaylists.length})</h3>
-              <div className="track-list" style={{ marginTop: 10 }}>
-                {savedPlaylists.map((pl) => (
-                  <div key={pl.id} className="track-row">
-                    <div className="track-main-btn">
-                      <Link2 size={18} color="#7a563e" />
-                      <div className="track-info">
-                        <p className="track-title">{pl.title}</p>
-                        <p className="track-artist">{pl.subtitle}</p>
+              {savedPlaylists.length === 0 ? (
+                <p style={{ margin: '6px 0 0' }}>Belum ada playlist yang tersimpan.</p>
+              ) : (
+                <div className="track-list" style={{ marginTop: 10 }}>
+                  {savedPlaylists.map((pl) => (
+                    <div key={pl.id} className="track-row">
+                      <div className="track-main-btn">
+                        <Link2 size={18} color="#7a563e" />
+                        <div className="track-info">
+                          <p className="track-title">{pl.title}</p>
+                          <p className="track-artist">{pl.subtitle}</p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`Hapus ${pl.title}`}
+                        onClick={() => handleDeletePlaylist(pl.id)}
+                      >
+                        <Trash2 size={17} color="#b8381c" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label={`Hapus ${pl.title}`}
-                      onClick={() => handleDeletePlaylist(pl.id)}
-                    >
-                      <Trash2 size={17} color="#b8381c" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -761,7 +830,7 @@ export function App() {
 
       {toast && <div className="retro-toast">{toast}</div>}
 
-      {/* Bottom Navigation Bar (3 tabs matching reference) */}
+      {/* Bottom Navigation Bar */}
       <nav className="bottom-nav" aria-label="Navigasi utama">
         <button
           type="button"
@@ -790,10 +859,6 @@ export function App() {
       </nav>
     </div>
   )
-}
-
-function containerRefFallback(ref: React.RefObject<HTMLDivElement | null>) {
-  return ref
 }
 
 export default App

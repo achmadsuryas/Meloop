@@ -13,8 +13,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['retro-icon.svg'],
       manifest: {
-        name: 'GrooveBox — Retro YT Music Player',
-        short_name: 'GrooveBox',
+        name: 'Meloop — Retro YT Music Player',
+        short_name: 'Meloop',
         description: 'Pemutar musik retro 70-an yang terhubung dengan playlist YouTube Music',
         theme_color: '#F6E6C2',
         background_color: '#F6E6C2',
