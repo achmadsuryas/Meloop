@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  CheckCircle2,
   Disc3,
   Heart,
   Home,
   KeyRound,
   Link2,
   ListMusic,
-  Music2,
   Pause,
   Play,
   RefreshCw,
@@ -48,7 +48,13 @@ function loadStoredJson<T>(key: string, fallback: T): T {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('beranda')
-  const [apiKey, setApiKey] = useState<string>(() => localStorage.getItem(STORAGE_API_KEY) || '')
+  const [savedApiKey, setSavedApiKey] = useState<string>(
+    () => localStorage.getItem(STORAGE_API_KEY) || '',
+  )
+  const [apiKeyInput, setApiKeyInput] = useState<string>(
+    () => localStorage.getItem(STORAGE_API_KEY) || '',
+  )
+  const [showDeleteApiConfirm, setShowDeleteApiConfirm] = useState<boolean>(false)
   const [savedPlaylists, setSavedPlaylists] = useState<PlaylistCollection[]>(() =>
     loadStoredJson<PlaylistCollection[]>(STORAGE_PLAYLISTS, []),
   )
@@ -373,10 +379,10 @@ export function App() {
 
     const ytPlaylistId = parsed.playlistId!
 
-    if (apiKey.trim()) {
+    if (savedApiKey.trim()) {
       setIsLoadingPlaylist(true)
       try {
-        const result = await fetchPlaylistFromApi(ytPlaylistId, apiKey)
+        const result = await fetchPlaylistFromApi(ytPlaylistId, savedApiKey)
         const newPl: PlaylistCollection = {
           id: `yt-${ytPlaylistId}`,
           title: result.title,
@@ -405,7 +411,7 @@ export function App() {
       title: 'Playlist YT Music',
       subtitle: `Mode Langsung • ${ytPlaylistId.slice(0, 10)}...`,
       category: 'YT Music',
-      cover: parsed.videoId ? getThumbnailUrl(parsed.videoId) : '/retro-icon.svg',
+      cover: parsed.videoId ? getThumbnailUrl(parsed.videoId) : '/meloop-logo.png',
       youtubePlaylistId: ytPlaylistId,
       tracks: [],
     }
@@ -434,7 +440,7 @@ export function App() {
         return
       }
 
-      if (!apiKey.trim()) {
+      if (!savedApiKey.trim()) {
         if (activePlaylist?.youtubePlaylistId) {
           player.loadNativePlaylist(activePlaylist.youtubePlaylistId)
         }
@@ -448,7 +454,7 @@ export function App() {
         await Promise.all(
           ytPlaylists.map(async (pl) => {
             try {
-              const result = await fetchPlaylistFromApi(pl.youtubePlaylistId!, apiKey)
+              const result = await fetchPlaylistFromApi(pl.youtubePlaylistId!, savedApiKey)
               updatedMap.set(pl.id, {
                 ...pl,
                 title: result.title,
@@ -472,17 +478,17 @@ export function App() {
         setIsSyncing(false)
       }
     },
-    [activePlaylist, apiKey, isSyncing, player, savedPlaylists, showToast],
+    [activePlaylist, isSyncing, player, savedApiKey, savedPlaylists, showToast],
   )
 
   // Auto-sync saved YT Music playlists silently when the app opens
   useEffect(() => {
     if (didInitialSyncRef.current) return
     didInitialSyncRef.current = true
-    if (apiKey.trim() && savedPlaylists.some((p) => Boolean(p.youtubePlaylistId))) {
+    if (savedApiKey.trim() && savedPlaylists.some((p) => Boolean(p.youtubePlaylistId))) {
       void syncAllPlaylists(true)
     }
-  }, [apiKey, savedPlaylists, syncAllPlaylists])
+  }, [savedApiKey, savedPlaylists, syncAllPlaylists])
 
   const PULL_THRESHOLD = 62
 
@@ -524,8 +530,23 @@ export function App() {
 
   const handleSaveApiKey = (e: React.FormEvent) => {
     e.preventDefault()
-    localStorage.setItem(STORAGE_API_KEY, apiKey.trim())
-    showToast(apiKey.trim() ? 'YouTube API Key disimpan!' : 'API Key dihapus.')
+    const trimmed = apiKeyInput.trim()
+    if (!trimmed) {
+      showToast('Masukkan YouTube Data API v3 Key terlebih dahulu.')
+      return
+    }
+    localStorage.setItem(STORAGE_API_KEY, trimmed)
+    setSavedApiKey(trimmed)
+    setApiKeyInput(trimmed)
+    showToast('YouTube API Key berhasil tersambung!')
+  }
+
+  const handleConfirmDeleteApiKey = () => {
+    localStorage.removeItem(STORAGE_API_KEY)
+    setSavedApiKey('')
+    setApiKeyInput('')
+    setShowDeleteApiConfirm(false)
+    showToast('YouTube API Key telah dihapus.')
   }
 
   const handleDeletePlaylist = (id: string) => {
@@ -641,8 +662,9 @@ export function App() {
 
         {activeTab === 'beranda' && (
           <>
-            {/* Search Pill & Top Icons */}
+            {/* Brand Logo + Search Pill & Top Icons */}
             <div className="top-bar">
+              <img src="/meloop-logo.png" alt="Meloop" className="brand-logo-badge" />
               <div className="search-pill">
                 <Search size={18} color="#7a563e" />
                 <input
@@ -660,14 +682,6 @@ export function App() {
                 onClick={() => setActiveTab('pengaturan')}
               >
                 <KeyRound size={20} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Player"
-                onClick={() => setActiveTab('player')}
-              >
-                <Disc3 size={20} />
               </button>
             </div>
 
@@ -745,7 +759,7 @@ export function App() {
               <p className="hero-eyebrow">Meloop × YT Music</p>
               <h2 className="hero-title">Sambungkan playlist YT Music kamu</h2>
               <p className="hero-desc">
-                Tempel link playlist YouTube Music di bawah ini untuk langsung memutar dengan nuansa retro.
+                Tempel tautan playlist YouTube Music Anda di bawah ini untuk langsung mulai mendengarkan.
               </p>
               <form className="hero-input-row" onSubmit={handleConnectPlaylist}>
                 <input
@@ -768,25 +782,22 @@ export function App() {
             {/* Clean Empty State when no playlist connected yet */}
             {!hasConnectedMedia ? (
               <div className="settings-card" style={{ textAlign: 'center', padding: '28px 20px' }}>
-                <div
+                <img
+                  src="/meloop-logo.png"
+                  alt="Meloop"
                   style={{
-                    width: 56,
-                    height: 56,
-                    borderRadius: '50%',
-                    background: '#f6e6c2',
+                    width: 64,
+                    height: 64,
+                    borderRadius: 18,
                     border: '1.5px solid #3b2114',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
+                    objectFit: 'cover',
                     marginBottom: 12,
                   }}
-                >
-                  <Music2 size={26} color="#6e3820" />
-                </div>
+                />
                 <h3 style={{ margin: '0 0 6px', fontSize: 18 }}>Belum ada playlist tersambung</h3>
                 <p style={{ margin: 0 }}>
-                  Salin link playlist dari aplikasi YouTube Music (pastikan status <strong>Public</strong> atau{' '}
-                  <strong>Unlisted</strong>), lalu tempel di kotak atas.
+                  Salin tautan playlist dari YouTube Music (status <strong>Public</strong> atau{' '}
+                  <strong>Unlisted</strong>), lalu tempel pada kolom di atas.
                 </p>
               </div>
             ) : (
@@ -1153,54 +1164,79 @@ export function App() {
             </div>
 
             <div className="settings-card">
-              <h3>YouTube Data API v3 Key (Opsional)</h3>
+              <div className="card-title-row">
+                <h3>YouTube Data API v3 Key</h3>
+                {savedApiKey && (
+                  <span className="api-connected-badge">
+                    <CheckCircle2 size={14} />
+                    Tersambung
+                  </span>
+                )}
+              </div>
               <p>
-                Tanpa API Key, link playlist YT Music tetap bisa diputar langsung di tab Player.
-                Tambahkan API Key gratis dari Google Cloud jika ingin menampilkan seluruh daftar judul &amp;
-                cover lagu di Beranda.
+                Tanpa API Key, tautan playlist YouTube Music tetap dapat diputar langsung melalui tab
+                Player. Hubungkan API Key dari Google Cloud untuk menampilkan daftar judul, artis, dan
+                sampul album secara lengkap di Beranda.
               </p>
               <form onSubmit={handleSaveApiKey} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <input
-                  type="password"
-                  className="hero-input"
-                  placeholder="AIzaSy..."
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
+                <div className="api-input-wrap">
+                  <input
+                    type="password"
+                    className="hero-input"
+                    placeholder="AIzaSy..."
+                    value={apiKeyInput}
+                    disabled={Boolean(savedApiKey)}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                  />
+                  {savedApiKey && (
+                    <span className="api-input-check" aria-label="API Key tersambung">
+                      <CheckCircle2 size={20} />
+                    </span>
+                  )}
+                </div>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="submit" className="retro-btn">
-                    <KeyRound size={15} />
-                    Simpan API Key
-                  </button>
                   <button
-                    type="button"
-                    className="retro-btn secondary"
-                    onClick={() => {
-                      setApiKey('')
-                      localStorage.removeItem(STORAGE_API_KEY)
-                      showToast('API Key dihapus.')
-                    }}
+                    type="submit"
+                    className="retro-btn"
+                    disabled={Boolean(savedApiKey) || !apiKeyInput.trim()}
                   >
-                    Hapus
+                    <KeyRound size={15} />
+                    {savedApiKey ? 'API Key Tersambung' : 'Simpan API Key'}
                   </button>
+                  {savedApiKey && (
+                    <button
+                      type="button"
+                      className="retro-btn secondary"
+                      onClick={() => setShowDeleteApiConfirm(true)}
+                    >
+                      Hapus
+                    </button>
+                  )}
                 </div>
               </form>
             </div>
 
             <div className="settings-card">
-              <h3>Tips Akun YT Premium + Android PWA</h3>
+              <h3>Panduan Penggunaan &amp; Optimalisasi</h3>
               <ol>
                 <li>
-                  Buka link Vercel <strong>Meloop</strong> di <strong>Chrome Android</strong> atau{' '}
-                  <strong>Firefox Android</strong> yang sudah login akun Gmail <strong>YouTube Premium</strong>.
+                  <strong>Integrasi YouTube Premium:</strong> Akses Meloop melalui browser Android (Chrome
+                  atau Firefox) yang telah masuk ke akun Google berlangganan YouTube Premium untuk
+                  pemutaran bebas iklan.
                 </li>
                 <li>
-                  Ketuk menu browser → <strong>Install App / Add to Home Screen</strong> agar tampil
-                  fullscreen seperti aplikasi Android native.
+                  <strong>Instalasi Aplikasi (PWA):</strong> Ketuk menu browser lalu pilih{' '}
+                  <strong>Install App / Tambahkan ke Layar Utama</strong> agar Meloop tampil layar penuh
+                  dengan ikon aplikasi khusus.
                 </li>
                 <li>
-                  Untuk playlist pribadi di YT Music, ubah visibilitas playlist ke <strong>Unlisted</strong>{' '}
-                  supaya bisa dibaca langsung dari link.
+                  <strong>Visibilitas Playlist:</strong> Pastikan playlist YouTube Music Anda berstatus{' '}
+                  <strong>Public</strong> atau <strong>Unlisted</strong> agar tautan dapat dimuat dan
+                  disinkronkan.
+                </li>
+                <li>
+                  <strong>Pembaruan Daftar Lagu:</strong> Tarik layar dari bagian atas ke bawah untuk
+                  menyinkronkan ulang lagu terbaru yang Anda tambahkan di YouTube Music.
                 </li>
               </ol>
             </div>
@@ -1233,11 +1269,82 @@ export function App() {
                 </div>
               )}
             </div>
+
+            <div className="settings-card">
+              <h3>Tentang Pembuat</h3>
+              <div className="creator-row" style={{ marginTop: 10 }}>
+                <div className="creator-brand">
+                  <img src="/meloop-logo.png" alt="Meloop" className="creator-logo" />
+                  <div className="track-info">
+                    <p className="track-title">Meloop</p>
+                    <p className="track-artist">Dibuat oleh @ach13_</p>
+                  </div>
+                </div>
+                <a
+                  href="https://www.instagram.com/ach13_"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="instagram-link"
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+                  </svg>
+                  <span>@ach13_</span>
+                </a>
+              </div>
+            </div>
           </div>
         )}
       </main>
 
       {toast && <div className="retro-toast">{toast}</div>}
+
+      {/* Confirmation Modal for Deleting API Key */}
+      {showDeleteApiConfirm && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-api-title"
+          onClick={() => setShowDeleteApiConfirm(false)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 id="delete-api-title">Hapus YouTube API Key?</h3>
+            <p>
+              API Key akan dihapus dari perangkat ini. Anda perlu memasukkannya kembali jika ingin
+              memuat daftar lengkap lagu dari playlist baru.
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="retro-btn secondary"
+                onClick={() => setShowDeleteApiConfirm(false)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="retro-btn danger"
+                onClick={handleConfirmDeleteApiKey}
+              >
+                Ya, Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Navigation Bar */}
       <nav className="bottom-nav" aria-label="Navigasi utama">
