@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Disc3,
   Heart,
@@ -9,6 +9,7 @@ import {
   Music2,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   Search,
   Settings,
@@ -71,6 +72,12 @@ export function App() {
   const [isShuffle, setIsShuffle] = useState<boolean>(false)
   const [isRepeat, setIsRepeat] = useState<boolean>(false)
   const [showVideoMode, setShowVideoMode] = useState<boolean>(false)
+  const [isSyncing, setIsSyncing] = useState<boolean>(false)
+  const [pullDistance, setPullDistance] = useState<number>(0)
+
+  const contentRef = useRef<HTMLElement | null>(null)
+  const pullStartYRef = useRef<number | null>(null)
+  const didInitialSyncRef = useRef<boolean>(false)
 
   const showToast = useCallback((message: string) => {
     setToast(message)
@@ -282,6 +289,103 @@ export function App() {
     )
   }
 
+  const syncAllPlaylists = useCallback(
+    async (silent = false) => {
+      if (isSyncing) return
+      const ytPlaylists = savedPlaylists.filter((p) => Boolean(p.youtubePlaylistId))
+      if (ytPlaylists.length === 0) {
+        if (!silent) showToast('Belum ada playlist YT Music untuk disinkronkan.')
+        return
+      }
+
+      if (!apiKey.trim()) {
+        if (activePlaylist?.youtubePlaylistId) {
+          player.loadNativePlaylist(activePlaylist.youtubePlaylistId)
+        }
+        if (!silent) showToast('Playlist disegarkan (Mode Langsung).')
+        return
+      }
+
+      setIsSyncing(true)
+      try {
+        const updatedMap = new Map<string, PlaylistCollection>()
+        await Promise.all(
+          ytPlaylists.map(async (pl) => {
+            try {
+              const result = await fetchPlaylistFromApi(pl.youtubePlaylistId!, apiKey)
+              updatedMap.set(pl.id, {
+                ...pl,
+                title: result.title,
+                subtitle: `${result.tracks.length} Lagu • YT Music`,
+                cover: result.tracks[0]?.thumbnail || pl.cover,
+                tracks: result.tracks,
+              })
+            } catch {
+              // keep existing playlist if one fails
+            }
+          }),
+        )
+
+        if (updatedMap.size > 0) {
+          setSavedPlaylists((prev) => prev.map((pl) => updatedMap.get(pl.id) ?? pl))
+          if (!silent) showToast(`${updatedMap.size} playlist YT Music berhasil disinkronkan!`)
+        } else if (!silent) {
+          showToast('Gagal menyinkronkan playlist. Periksa koneksi atau API Key.')
+        }
+      } finally {
+        setIsSyncing(false)
+      }
+    },
+    [activePlaylist, apiKey, isSyncing, player, savedPlaylists, showToast],
+  )
+
+  // Auto-sync saved YT Music playlists silently when the app opens
+  useEffect(() => {
+    if (didInitialSyncRef.current) return
+    didInitialSyncRef.current = true
+    if (apiKey.trim() && savedPlaylists.some((p) => Boolean(p.youtubePlaylistId))) {
+      void syncAllPlaylists(true)
+    }
+  }, [apiKey, savedPlaylists, syncAllPlaylists])
+
+  const PULL_THRESHOLD = 62
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (isSyncing) return
+    const el = contentRef.current
+    if (el && el.scrollTop <= 0) {
+      pullStartYRef.current = e.touches[0].clientY
+    } else {
+      pullStartYRef.current = null
+    }
+  }
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    if (pullStartYRef.current === null || isSyncing) return
+    const el = contentRef.current
+    if (!el || el.scrollTop > 0) {
+      pullStartYRef.current = null
+      setPullDistance(0)
+      return
+    }
+    const delta = e.touches[0].clientY - pullStartYRef.current
+    if (delta > 0) {
+      setPullDistance(Math.min(88, delta * 0.45))
+    } else {
+      setPullDistance(0)
+    }
+  }
+
+  const handleTouchEnd = () => {
+    if (pullStartYRef.current === null) return
+    const shouldRefresh = pullDistance >= PULL_THRESHOLD
+    pullStartYRef.current = null
+    setPullDistance(0)
+    if (shouldRefresh) {
+      void syncAllPlaylists(false)
+    }
+  }
+
   const handleSaveApiKey = (e: React.FormEvent) => {
     e.preventDefault()
     localStorage.setItem(STORAGE_API_KEY, apiKey.trim())
@@ -342,8 +446,41 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Scrollable Content */}
-      <main className="app-content">
+      {/* Main Scrollable Content with Pull-to-Refresh */}
+      <main
+        ref={contentRef}
+        className="app-content"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        {/* Pull-to-Refresh Retro Indicator */}
+        <div
+          className={`ptr-indicator ${pullDistance > 0 ? 'pulling' : ''}`}
+          style={{
+            height: isSyncing ? 46 : pullDistance > 6 ? pullDistance : 0,
+            opacity: isSyncing ? 1 : Math.min(1, pullDistance / PULL_THRESHOLD),
+            marginBottom: isSyncing || pullDistance > 6 ? 10 : 0,
+          }}
+          aria-live="polite"
+        >
+          <span className="ptr-pill">
+            <RefreshCw
+              size={14}
+              className={isSyncing ? 'spin-icon' : undefined}
+              style={
+                !isSyncing
+                  ? { transform: `rotate(${Math.min(180, pullDistance * 3)}deg)` }
+                  : undefined
+              }
+            />
+            {isSyncing
+              ? 'Menyinkronkan playlist...'
+              : pullDistance >= PULL_THRESHOLD
+                ? 'Lepas untuk refresh'
+                : 'Tarik untuk refresh'}
+          </span>
+        </div>
         {/* Persistent YouTube IFrame Mount: stays mounted cleanly; visible only if user enables Video mode */}
         <div
           className={
@@ -408,13 +545,29 @@ export function App() {
                 <ListMusic size={17} />
                 <span>{activePlaylist ? activePlaylist.title : 'Meloop'}</span>
               </button>
-              <span className={`status-pill ${player.isPlaying ? 'live' : ''}`}>
-                {!hasConnectedMedia
-                  ? 'Belum tersambung'
-                  : player.isPlaying
-                    ? '● Memutar'
-                    : 'Tersambung'}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {hasConnectedMedia && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 32, height: 32 }}
+                    aria-label="Sinkronkan playlist"
+                    onClick={() => void syncAllPlaylists(false)}
+                    disabled={isSyncing}
+                  >
+                    <RefreshCw size={16} className={isSyncing ? 'spin-icon' : undefined} />
+                  </button>
+                )}
+                <span className={`status-pill ${player.isPlaying ? 'live' : ''}`}>
+                  {!hasConnectedMedia
+                    ? 'Belum tersambung'
+                    : isSyncing
+                      ? 'Menyinkron...'
+                      : player.isPlaying
+                        ? '● Memutar'
+                        : 'Tersambung'}
+                </span>
+              </div>
             </div>
 
             {/* Now Playing Mini Card — only shown when a playlist is connected */}

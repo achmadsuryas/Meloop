@@ -920,3 +920,42 @@ h3,
   z-index: 30;
   border: 1.5px solid var(--retro-gold);
 }
+
+/* Pull-to-Refresh Retro Indicator */
+.ptr-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: height 180ms var(--ease-out), opacity 180ms var(--ease-out);
+}
+
+.ptr-indicator.pulling {
+  transition: none;
+}
+
+.ptr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--ink-espresso);
+  background: var(--retro-gold);
+  color: var(--ink-espresso);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.spin-icon {
+  animation: retro-spin 850ms linear infinite;
+}
+
+@keyframes retro-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
