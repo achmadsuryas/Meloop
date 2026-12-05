@@ -33,6 +33,9 @@ const STORAGE_PLAYLISTS = 'meloop_saved_playlists'
 const STORAGE_FAVORITES = 'meloop_favorites'
 const STORAGE_ACTIVE_PLAYLIST = 'meloop_active_playlist_id'
 const STORAGE_TRACK_INDEX = 'meloop_current_track_index'
+const STORAGE_SHUFFLE_MODE = 'meloop_shuffle_mode'
+
+type ShuffleMode = 'off' | 'playlist' | 'all'
 
 function loadStoredJson<T>(key: string, fallback: T): T {
   try {
@@ -69,7 +72,10 @@ export function App() {
     return Number.isFinite(raw) && raw >= 0 ? raw : 0
   })
   const [nativePlaylistMode, setNativePlaylistMode] = useState<boolean>(false)
-  const [isShuffle, setIsShuffle] = useState<boolean>(false)
+  const [shuffleMode, setShuffleMode] = useState<ShuffleMode>(() => {
+    const saved = localStorage.getItem(STORAGE_SHUFFLE_MODE)
+    return saved === 'playlist' || saved === 'all' ? saved : 'off'
+  })
   const [isRepeat, setIsRepeat] = useState<boolean>(false)
   const [showVideoMode, setShowVideoMode] = useState<boolean>(false)
   const [isSyncing, setIsSyncing] = useState<boolean>(false)
@@ -105,6 +111,10 @@ export function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_TRACK_INDEX, String(currentTrackIndex))
   }, [currentTrackIndex])
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_SHUFFLE_MODE, shuffleMode)
+  }, [shuffleMode])
 
   const activePlaylist = useMemo(
     () => savedPlaylists.find((p) => p.id === activePlaylistId) ?? savedPlaylists[0] ?? null,
@@ -145,19 +155,96 @@ export function App() {
     [player],
   )
 
+  const allTrackEntries = useMemo(
+    () =>
+      savedPlaylists.flatMap((playlist) =>
+        playlist.tracks.map((track, trackIndex) => ({ playlist, trackIndex, track })),
+      ),
+    [savedPlaylists],
+  )
+
   const handleNext = useCallback(() => {
     if (nativePlaylistMode) {
       player.nextNative()
       return
     }
-    if (!activePlaylist || activePlaylist.tracks.length === 0) return
+    if (!activePlaylist) return
+
+    // Mode 1: Shuffle across ALL saved playlists
+    if (shuffleMode === 'all' && allTrackEntries.length > 0) {
+      const candidates =
+        allTrackEntries.length > 1 && currentTrack
+          ? allTrackEntries.filter((e) => e.track.videoId !== currentTrack.videoId)
+          : allTrackEntries
+      const picked = candidates[Math.floor(Math.random() * candidates.length)]
+      if (picked) {
+        setActivePlaylistId(picked.playlist.id)
+        setCurrentTrackIndex(picked.trackIndex)
+        player.loadVideo(picked.track.videoId)
+      }
+      return
+    }
+
     const list = activePlaylist.tracks
-    const nextIdx = isShuffle
-      ? Math.floor(Math.random() * list.length)
-      : (currentTrackIndex + 1) % list.length
-    setCurrentTrackIndex(nextIdx)
-    player.loadVideo(list[nextIdx].videoId)
-  }, [activePlaylist, currentTrackIndex, isShuffle, nativePlaylistMode, player])
+    if (list.length === 0) return
+
+    // Mode 2: Shuffle within current playlist
+    if (shuffleMode === 'playlist') {
+      let nextIdx = Math.floor(Math.random() * list.length)
+      if (list.length > 1 && nextIdx === currentTrackIndex) {
+        nextIdx = (nextIdx + 1) % list.length
+      }
+      setCurrentTrackIndex(nextIdx)
+      player.loadVideo(list[nextIdx].videoId)
+      return
+    }
+
+    // Mode 3: Sequential with automatic cross-playlist continuation
+    if (currentTrackIndex + 1 < list.length) {
+      const nextIdx = currentTrackIndex + 1
+      setCurrentTrackIndex(nextIdx)
+      player.loadVideo(list[nextIdx].videoId)
+      return
+    }
+
+    // Reached end of current playlist -> move to the next saved playlist
+    if (savedPlaylists.length > 1) {
+      const currentPlIdx = savedPlaylists.findIndex((p) => p.id === activePlaylist.id)
+      for (let offset = 1; offset <= savedPlaylists.length; offset++) {
+        const nextPl = savedPlaylists[(currentPlIdx + offset) % savedPlaylists.length]
+        if (nextPl.tracks.length > 0) {
+          setActivePlaylistId(nextPl.id)
+          setCurrentTrackIndex(0)
+          player.loadVideo(nextPl.tracks[0].videoId)
+          if (nextPl.id !== activePlaylist.id) {
+            showToast(`Lanjut ke playlist "${nextPl.title}"`)
+          }
+          return
+        }
+        if (nextPl.youtubePlaylistId) {
+          setActivePlaylistId(nextPl.id)
+          setNativePlaylistMode(true)
+          player.loadNativePlaylist(nextPl.youtubePlaylistId)
+          showToast(`Lanjut ke playlist "${nextPl.title}"`)
+          return
+        }
+      }
+    }
+
+    // Only 1 playlist -> loop back to first track
+    setCurrentTrackIndex(0)
+    player.loadVideo(list[0].videoId)
+  }, [
+    activePlaylist,
+    allTrackEntries,
+    currentTrack,
+    currentTrackIndex,
+    nativePlaylistMode,
+    player,
+    savedPlaylists,
+    showToast,
+    shuffleMode,
+  ])
 
   const handlePrev = useCallback(() => {
     if (nativePlaylistMode) {
@@ -166,10 +253,59 @@ export function App() {
     }
     if (!activePlaylist || activePlaylist.tracks.length === 0) return
     const list = activePlaylist.tracks
-    const prevIdx = (currentTrackIndex - 1 + list.length) % list.length
-    setCurrentTrackIndex(prevIdx)
-    player.loadVideo(list[prevIdx].videoId)
-  }, [activePlaylist, currentTrackIndex, nativePlaylistMode, player])
+
+    if (currentTrackIndex > 0) {
+      const prevIdx = currentTrackIndex - 1
+      setCurrentTrackIndex(prevIdx)
+      player.loadVideo(list[prevIdx].videoId)
+      return
+    }
+
+    // At first track -> go to last track of previous playlist if multiple exist
+    if (savedPlaylists.length > 1) {
+      const currentPlIdx = savedPlaylists.findIndex((p) => p.id === activePlaylist.id)
+      for (let offset = 1; offset <= savedPlaylists.length; offset++) {
+        const prevPl =
+          savedPlaylists[(currentPlIdx - offset + savedPlaylists.length) % savedPlaylists.length]
+        if (prevPl.tracks.length > 0) {
+          const lastIdx = prevPl.tracks.length - 1
+          setActivePlaylistId(prevPl.id)
+          setCurrentTrackIndex(lastIdx)
+          player.loadVideo(prevPl.tracks[lastIdx].videoId)
+          return
+        }
+      }
+    }
+
+    const lastIdx = list.length - 1
+    setCurrentTrackIndex(lastIdx)
+    player.loadVideo(list[lastIdx].videoId)
+  }, [activePlaylist, currentTrackIndex, nativePlaylistMode, player, savedPlaylists])
+
+  const cycleShuffleMode = useCallback(() => {
+    setShuffleMode((prev) => {
+      const next: ShuffleMode = prev === 'off' ? 'playlist' : prev === 'playlist' ? 'all' : 'off'
+      if (next === 'off') showToast('Mode Urut (otomatis lanjut playlist berikutnya)')
+      else if (next === 'playlist') showToast('Acak: Playlist ini')
+      else showToast('Acak: Semua Playlist (lintas playlist)')
+      return next
+    })
+  }, [showToast])
+
+  const startRandomAllPlaylists = useCallback(() => {
+    if (allTrackEntries.length === 0) {
+      showToast('Tambahkan playlist dengan API Key agar bisa acak lintas playlist.')
+      return
+    }
+    const picked = allTrackEntries[Math.floor(Math.random() * allTrackEntries.length)]
+    setShuffleMode('all')
+    setNativePlaylistMode(false)
+    setActivePlaylistId(picked.playlist.id)
+    setCurrentTrackIndex(picked.trackIndex)
+    player.loadVideo(picked.track.videoId)
+    setActiveTab('player')
+    showToast(`Acak Lintas Playlist: "${picked.track.title}"`)
+  }, [allTrackEntries, player, showToast])
 
   handleNextRef.current = handleNext
   handlePrevRef.current = handlePrev
@@ -678,6 +814,16 @@ export function App() {
                       <span>{cat}</span>
                     </button>
                   ))}
+                  {allTrackEntries.length > 1 && (
+                    <button
+                      type="button"
+                      className={`chip ${shuffleMode === 'all' ? 'active' : ''}`}
+                      onClick={startRandomAllPlaylists}
+                    >
+                      <Shuffle size={13} />
+                      <span>Acak Semua</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="playlist-carousel">
@@ -869,11 +1015,38 @@ export function App() {
                   <div className="transport-row">
                     <button
                       type="button"
-                      className={`transport-btn ${isShuffle ? 'active' : ''}`}
-                      aria-label="Acak"
-                      onClick={() => setIsShuffle((v) => !v)}
+                      className={`transport-btn ${shuffleMode !== 'off' ? 'active' : ''}`}
+                      aria-label="Mode Acak"
+                      title={
+                        shuffleMode === 'all'
+                          ? 'Acak Semua Playlist'
+                          : shuffleMode === 'playlist'
+                            ? 'Acak Playlist Ini'
+                            : 'Urut (Lanjut Playlist)'
+                      }
+                      onClick={cycleShuffleMode}
+                      style={{ position: 'relative' }}
                     >
                       <Shuffle size={18} />
+                      {shuffleMode === 'all' && (
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: -4,
+                            right: -4,
+                            fontSize: 9,
+                            fontWeight: 800,
+                            background: '#efa623',
+                            color: '#3b2114',
+                            border: '1.5px solid #3b2114',
+                            borderRadius: 999,
+                            padding: '1px 4px',
+                            lineHeight: 1.1,
+                          }}
+                        >
+                          ALL
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
