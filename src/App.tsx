@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowLeft,
   CheckCircle2,
   Disc3,
   Heart,
@@ -17,7 +18,6 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Tv,
   Volume1,
@@ -55,6 +55,7 @@ export function App() {
     () => localStorage.getItem(STORAGE_API_KEY) || '',
   )
   const [showDeleteApiConfirm, setShowDeleteApiConfirm] = useState<boolean>(false)
+  const [showAllPlaylistsView, setShowAllPlaylistsView] = useState<boolean>(false)
   const [savedPlaylists, setSavedPlaylists] = useState<PlaylistCollection[]>(() =>
     loadStoredJson<PlaylistCollection[]>(STORAGE_PLAYLISTS, []),
   )
@@ -388,7 +389,7 @@ export function App() {
           title: result.title,
           subtitle: `${result.tracks.length} Lagu • YT Music`,
           category: 'YT Music',
-          cover: result.tracks[0].thumbnail,
+          cover: result.cover,
           youtubePlaylistId: ytPlaylistId,
           tracks: result.tracks,
         }
@@ -459,7 +460,7 @@ export function App() {
                 ...pl,
                 title: result.title,
                 subtitle: `${result.tracks.length} Lagu • YT Music`,
-                cover: result.tracks[0]?.thumbnail || pl.cover,
+                cover: result.cover,
                 tracks: result.tracks,
               })
             } catch {
@@ -660,7 +661,71 @@ export function App() {
           )}
         </div>
 
-        {activeTab === 'beranda' && (
+        {activeTab === 'beranda' && showAllPlaylistsView && (
+          <div>
+            <div className="subpage-header">
+              <button
+                type="button"
+                className="back-pill-btn"
+                onClick={() => setShowAllPlaylistsView(false)}
+              >
+                <ArrowLeft size={16} />
+                <span>Kembali</span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Sinkronkan playlist"
+                onClick={() => void syncAllPlaylists(false)}
+                disabled={isSyncing}
+              >
+                <RefreshCw size={18} className={isSyncing ? 'spin-icon' : undefined} />
+              </button>
+            </div>
+
+            <div className="section-header" style={{ marginBottom: 14 }}>
+              <h2 className="section-title">Semua Playlist</h2>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#7a563e' }}>
+                {savedPlaylists.length} playlist
+              </span>
+            </div>
+
+            <div className="all-playlists-grid">
+              {savedPlaylists.map((pl) => {
+                const isSelected = activePlaylist?.id === pl.id
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    className={`all-playlist-card ${isSelected ? 'active' : ''}`}
+                    onClick={() => {
+                      setActivePlaylistId(pl.id)
+                      setShowAllPlaylistsView(false)
+                      if (pl.tracks.length > 0) {
+                        playTrackAt(pl, 0)
+                      } else if (pl.youtubePlaylistId) {
+                        setNativePlaylistMode(true)
+                        player.loadNativePlaylist(pl.youtubePlaylistId)
+                        setActiveTab('player')
+                      }
+                    }}
+                  >
+                    <div className="all-playlist-cover-wrap">
+                      <img src={pl.cover} alt={pl.title} loading="lazy" />
+                      <span className="playlist-cover-badge">
+                        {pl.tracks.length > 0 ? `${pl.tracks.length} Lagu` : 'YT Playlist'}
+                      </span>
+                    </div>
+                    <p className="playlist-poster-title">{pl.title}</p>
+                    <p className="playlist-poster-sub">{pl.subtitle}</p>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'beranda' && !showAllPlaylistsView && (
           <>
             {/* Brand Logo + Search Pill & Top Icons */}
             <div className="top-bar">
@@ -807,7 +872,7 @@ export function App() {
                   <button
                     type="button"
                     className="section-link"
-                    onClick={() => setSelectedCategory('Semua')}
+                    onClick={() => setShowAllPlaylistsView(true)}
                   >
                     Semua &gt;
                   </button>
@@ -987,7 +1052,6 @@ export function App() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
                     <div style={{ minWidth: 0 }}>
                       <p className="now-playing-eyebrow" style={{ marginBottom: 4 }}>
-                        <Sparkles size={13} />
                         {nativePlaylistMode ? 'YT Music Mode Langsung' : activePlaylist?.title}
                       </p>
                       <h1 className="player-track-title">{displayedMeta.title}</h1>
@@ -1351,7 +1415,10 @@ export function App() {
         <button
           type="button"
           className={`nav-item ${activeTab === 'beranda' ? 'active' : ''}`}
-          onClick={() => setActiveTab('beranda')}
+          onClick={() => {
+            setActiveTab('beranda')
+            setShowAllPlaylistsView(false)
+          }}
         >
           <Home size={22} />
           <span>Beranda</span>

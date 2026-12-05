@@ -37,7 +37,7 @@ export function parseYouTubeUrl(raw: string): ParsedYouTubeLink {
 export async function fetchPlaylistFromApi(
   playlistId: string,
   apiKey: string,
-): Promise<{ title: string; tracks: Track[] }> {
+): Promise<{ title: string; cover: string; tracks: Track[] }> {
   const cleanKey = apiKey.trim()
   if (!cleanKey) {
     throw new Error('API Key belum diisi.')
@@ -61,8 +61,16 @@ export async function fetchPlaylistFromApi(
   const metaJson = metaRes.ok ? await metaRes.json() : null
   const itemsJson = await itemsRes.json()
 
+  const playlistSnippet = metaJson?.items?.[0]?.snippet
   const playlistTitle: string =
-    metaJson?.items?.[0]?.snippet?.title || `Playlist YT Music (${playlistId.slice(0, 8)})`
+    playlistSnippet?.title || `Playlist YT Music (${playlistId.slice(0, 8)})`
+
+  const playlistThumb: string | undefined =
+    playlistSnippet?.thumbnails?.maxres?.url ||
+    playlistSnippet?.thumbnails?.standard?.url ||
+    playlistSnippet?.thumbnails?.high?.url ||
+    playlistSnippet?.thumbnails?.medium?.url ||
+    playlistSnippet?.thumbnails?.default?.url
 
   const rawItems: Array<{
     snippet?: {
@@ -107,7 +115,9 @@ export async function fetchPlaylistFromApi(
     throw new Error('Playlist kosong atau bersifat Private (ubah ke Unlisted/Public).')
   }
 
-  return { title: playlistTitle, tracks }
+  const cover = playlistThumb || tracks[0].thumbnail
+
+  return { title: playlistTitle, cover, tracks }
 }
 
 export function formatTime(seconds: number): string {
