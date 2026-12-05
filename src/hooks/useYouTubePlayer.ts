@@ -4,11 +4,17 @@ import { getThumbnailUrl } from '../utils/youtube'
 interface YTPlayerInstance {
   playVideo: () => void
   pauseVideo: () => void
+  stopVideo: () => void
   loadVideoById: (videoId: string) => void
   loadPlaylist: (args: { list: string; listType: 'playlist'; index?: number }) => void
   nextVideo: () => void
   previousVideo: () => void
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void
+  setVolume: (volume: number) => void
+  getVolume: () => number
+  mute: () => void
+  unMute: () => void
+  isMuted: () => boolean
   getCurrentTime: () => number
   getDuration: () => number
   getPlayerState: () => number
@@ -59,6 +65,8 @@ interface UseYouTubePlayerOptions {
   onPrev: () => void
 }
 
+const STORAGE_VOLUME = 'meloop_volume'
+
 let apiPromise: Promise<YTNamespace> | null = null
 
 function loadYouTubeIframeApi(): Promise<YTNamespace> {
@@ -102,6 +110,12 @@ export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOp
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [nativeMeta, setNativeMeta] = useState<NativeVideoMeta | null>(null)
+  const [volume, setVolumeState] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(STORAGE_VOLUME))
+    return Number.isFinite(saved) && saved >= 0 && saved <= 100 ? saved : 80
+  })
+  const [isMuted, setIsMuted] = useState(false)
+  const initialVolumeRef = useRef(volume)
 
   const syncMetaFromPlayer = useCallback((player: YTPlayerInstance) => {
     try {
@@ -130,6 +144,10 @@ export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOp
         height: '100%',
         playerVars: {
           playsinline: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
           rel: 0,
           modestbranding: 1,
           enablejsapi: 1,
@@ -139,6 +157,7 @@ export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOp
           onReady: (event) => {
             if (!mounted) return
             setIsReady(true)
+            event.target.setVolume?.(initialVolumeRef.current)
             if (pendingActionRef.current) {
               const fn = pendingActionRef.current
               pendingActionRef.current = null
@@ -178,10 +197,20 @@ export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOp
       const player = playerRef.current
       if (!player) return
       try {
-        setCurrentTime(player.getCurrentTime?.() || 0)
+        const cur = player.getCurrentTime?.() || 0
         const dur = player.getDuration?.() || 0
+        setCurrentTime(cur)
         if (dur > 0) setDuration(dur)
         syncMetaFromPlayer(player)
+
+        // Sync live playback position with Android notification & smartwatch
+        if ('mediaSession' in navigator && 'setPositionState' in navigator.mediaSession && dur > 0) {
+          navigator.mediaSession.setPositionState({
+            duration: dur,
+            playbackRate: 1,
+            position: Math.min(cur, dur),
+          })
+        }
       } catch {
         // ignore transient errors
       }
@@ -189,13 +218,16 @@ export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOp
     return () => window.clearInterval(timer)
   }, [isPlaying, syncMetaFromPlayer])
 
-  const runWhenReady = useCallback((fn: (player: YTPlayerInstance) => void) => {
-    if (playerRef.current && isReady) {
-      fn(playerRef.current)
-    } else {
-      pendingActionRef.current = fn
-    }
-  }, [isReady])
+  const runWhenReady = useCallback(
+    (fn: (player: YTPlayerInstance) => void) => {
+      if (playerRef.current && isReady) {
+        fn(playerRef.current)
+      } else {
+        pendingActionRef.current = fn
+      }
+    },
+    [isReady],
+  )
 
   const loadVideo = useCallback(
     (videoId: string) => {
@@ -234,6 +266,34 @@ export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOp
     playerRef.current?.seekTo(seconds, true)
   }, [])
 
+  const setVolume = useCallback((nextVol: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(nextVol)))
+    setVolumeState(clamped)
+    localStorage.setItem(STORAGE_VOLUME, String(clamped))
+    if (clamped === 0) {
+      setIsMuted(true)
+      playerRef.current?.mute()
+    } else {
+      setIsMuted(false)
+      playerRef.current?.unMute()
+      playerRef.current?.setVolume(clamped)
+    }
+  }, [])
+
+  const toggleMute = useCallback(() => {
+    if (isMuted || volume === 0) {
+      const restore = volume === 0 ? 70 : volume
+      setIsMuted(false)
+      setVolumeState(restore)
+      localStorage.setItem(STORAGE_VOLUME, String(restore))
+      playerRef.current?.unMute()
+      playerRef.current?.setVolume(restore)
+    } else {
+      setIsMuted(true)
+      playerRef.current?.mute()
+    }
+  }, [isMuted, volume])
+
   const nextNative = useCallback(() => {
     playerRef.current?.nextVideo()
   }, [])
@@ -255,8 +315,15 @@ export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOp
         navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused'
         navigator.mediaSession.setActionHandler('play', () => playerRef.current?.playVideo())
         navigator.mediaSession.setActionHandler('pause', () => playerRef.current?.pauseVideo())
+        navigator.mediaSession.setActionHandler('stop', () => playerRef.current?.pauseVideo())
         navigator.mediaSession.setActionHandler('nexttrack', () => onNextRef.current())
         navigator.mediaSession.setActionHandler('previoustrack', () => onPrevRef.current())
+        navigator.mediaSession.setActionHandler('seekto', (details) => {
+          if (typeof details.seekTime === 'number') {
+            playerRef.current?.seekTo(details.seekTime, true)
+            setCurrentTime(details.seekTime)
+          }
+        })
       } catch {
         // ignore unsupported handlers
       }
@@ -270,11 +337,15 @@ export function useYouTubePlayer({ onEnded, onNext, onPrev }: UseYouTubePlayerOp
     isPlaying,
     currentTime,
     duration,
+    volume,
+    isMuted,
     nativeMeta,
     loadVideo,
     loadNativePlaylist,
     togglePlay,
     seekTo,
+    setVolume,
+    toggleMute,
     nextNative,
     prevNative,
     updateMediaSession,

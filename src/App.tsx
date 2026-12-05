@@ -18,6 +18,10 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Tv,
+  Volume1,
+  Volume2,
+  VolumeX,
 } from 'lucide-react'
 import { useYouTubePlayer } from './hooks/useYouTubePlayer'
 import type { ActiveTab, PlaylistCollection, Track } from './types/music'
@@ -66,6 +70,7 @@ export function App() {
   const [nativePlaylistMode, setNativePlaylistMode] = useState<boolean>(false)
   const [isShuffle, setIsShuffle] = useState<boolean>(false)
   const [isRepeat, setIsRepeat] = useState<boolean>(false)
+  const [showVideoMode, setShowVideoMode] = useState<boolean>(false)
 
   const showToast = useCallback((message: string) => {
     setToast(message)
@@ -339,16 +344,26 @@ export function App() {
 
       {/* Main Scrollable Content */}
       <main className="app-content">
-        {/* Persistent YouTube IFrame Mount: visible only when on Player tab AND a playlist is connected */}
+        {/* Persistent YouTube IFrame Mount: stays mounted cleanly; visible only if user enables Video mode */}
         <div
           className={
-            activeTab === 'player' && hasConnectedMedia
+            activeTab === 'player' && hasConnectedMedia && showVideoMode
               ? 'yt-persistent-slot yt-frame-card'
               : 'yt-persistent-slot hidden-slot'
           }
-          style={activeTab === 'player' && hasConnectedMedia ? { marginBottom: 16 } : undefined}
+          style={activeTab === 'player' && hasConnectedMedia && showVideoMode ? { marginBottom: 16 } : undefined}
         >
           <div ref={player.containerRef} className="yt-mount-host" />
+          {activeTab === 'player' && hasConnectedMedia && showVideoMode && (
+            <button
+              type="button"
+              className="cover-mode-toggle"
+              onClick={() => setShowVideoMode(false)}
+            >
+              <Disc3 size={13} />
+              Cover
+            </button>
+          )}
         </div>
 
         {activeTab === 'beranda' && (
@@ -639,6 +654,25 @@ export function App() {
               </div>
             ) : (
               <>
+                {!showVideoMode && (
+                  <div className="cover-stage">
+                    <img
+                      src={displayedMeta.thumbnail}
+                      alt={displayedMeta.title}
+                      className="cover-stage-img"
+                      onClick={player.togglePlay}
+                    />
+                    <button
+                      type="button"
+                      className="cover-mode-toggle"
+                      onClick={() => setShowVideoMode(true)}
+                    >
+                      <Tv size={13} />
+                      Video
+                    </button>
+                  </div>
+                )}
+
                 <div className="player-controls-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
                     <div style={{ minWidth: 0 }}>
@@ -720,6 +754,36 @@ export function App() {
                     >
                       <Repeat size={18} />
                     </button>
+                  </div>
+
+                  {/* Web UI Volume Control */}
+                  <div className="volume-row">
+                    <button
+                      type="button"
+                      className="volume-btn"
+                      aria-label={player.isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+                      onClick={player.toggleMute}
+                    >
+                      {player.isMuted || player.volume === 0 ? (
+                        <VolumeX size={17} />
+                      ) : player.volume < 50 ? (
+                        <Volume1 size={17} />
+                      ) : (
+                        <Volume2 size={17} />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      className="retro-slider"
+                      min={0}
+                      max={100}
+                      value={player.isMuted ? 0 : player.volume}
+                      onChange={(e) => player.setVolume(Number(e.target.value))}
+                      aria-label="Volume suara"
+                    />
+                    <span className="volume-value">
+                      {player.isMuted ? '0%' : `${player.volume}%`}
+                    </span>
                   </div>
                 </div>
 
