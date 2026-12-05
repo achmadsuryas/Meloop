@@ -32,8 +32,15 @@ body {
   margin: 0;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   color: var(--ink-espresso);
-  background-color: #1c1614;
+  background-color: var(--bg-cream);
   overscroll-behavior: none;
+}
+
+#root {
+  width: 100%;
+  min-height: 100dvh;
+  display: flex;
+  justify-content: center;
 }
 
 input,
@@ -68,27 +75,31 @@ h3,
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 460px;
+  max-width: 100%;
   height: 100dvh;
   margin: 0 auto;
   background-color: var(--bg-cream);
   overflow: hidden;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
 }
 
-@media (min-width: 500px) {
+@media (min-width: 540px) {
+  html,
   body {
-    display: flex;
+    background-color: #1c1614;
+  }
+
+  #root {
     align-items: center;
-    justify-content: center;
-    min-height: 100dvh;
     padding: 16px;
   }
 
   .app-shell {
+    width: 440px;
+    max-width: 100%;
     height: min(880px, calc(100dvh - 32px));
     border-radius: 34px;
     border: 4px solid #2b1a12;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
   }
 }
 
@@ -126,7 +137,10 @@ h3,
 /* Scrollable Main Area */
 .app-content {
   flex: 1;
+  width: 100%;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding: 16px 18px 28px;
   scrollbar-width: none;

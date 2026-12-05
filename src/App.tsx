@@ -26,6 +26,8 @@ import { fetchPlaylistFromApi, formatTime, getThumbnailUrl, parseYouTubeUrl } fr
 const STORAGE_API_KEY = 'meloop_yt_api_key'
 const STORAGE_PLAYLISTS = 'meloop_saved_playlists'
 const STORAGE_FAVORITES = 'meloop_favorites'
+const STORAGE_ACTIVE_PLAYLIST = 'meloop_active_playlist_id'
+const STORAGE_TRACK_INDEX = 'meloop_current_track_index'
 
 function loadStoredJson<T>(key: string, fallback: T): T {
   try {
@@ -52,10 +54,15 @@ export function App() {
   const [isLoadingPlaylist, setIsLoadingPlaylist] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
-  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(
-    () => savedPlaylists[0]?.id ?? null,
-  )
-  const [currentTrackIndex, setCurrentTrackIndex] = useState<number>(0)
+  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(() => {
+    const savedId = localStorage.getItem(STORAGE_ACTIVE_PLAYLIST)
+    if (savedId && savedPlaylists.some((p) => p.id === savedId)) return savedId
+    return savedPlaylists[0]?.id ?? null
+  })
+  const [currentTrackIndex, setCurrentTrackIndex] = useState<number>(() => {
+    const raw = Number(localStorage.getItem(STORAGE_TRACK_INDEX))
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0
+  })
   const [nativePlaylistMode, setNativePlaylistMode] = useState<boolean>(false)
   const [isShuffle, setIsShuffle] = useState<boolean>(false)
   const [isRepeat, setIsRepeat] = useState<boolean>(false)
@@ -74,6 +81,18 @@ export function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_FAVORITES, JSON.stringify(favorites))
   }, [favorites])
+
+  useEffect(() => {
+    if (activePlaylistId) {
+      localStorage.setItem(STORAGE_ACTIVE_PLAYLIST, activePlaylistId)
+    } else {
+      localStorage.removeItem(STORAGE_ACTIVE_PLAYLIST)
+    }
+  }, [activePlaylistId])
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_TRACK_INDEX, String(currentTrackIndex))
+  }, [currentTrackIndex])
 
   const activePlaylist = useMemo(
     () => savedPlaylists.find((p) => p.id === activePlaylistId) ?? savedPlaylists[0] ?? null,
